@@ -20,6 +20,8 @@ KOLUMNY: list[str] = [
     "vat_proc",
     "cena_netto",
     "cena_brutto",
+    "wartosc_zakupu",
+    "wartosc_brutto",
 ]
 
 
@@ -30,21 +32,22 @@ def _sprawdz_ilosc(n: int) -> int:
     return n
 
 
-def _sprawdz_ceny_i_marze(
+def _sprawdz_parametry_cenowe(
     cena_zakupu: float, marza_proc: float, vat_proc: float
 ) -> tuple[float, float, float]:
     """Waliduje cenę zakupu, marżę (%) oraz stawkę VAT (%)."""
-    if isinstance(cena_zakupu, bool) or not isinstance(cena_zakupu, (int, float)) or cena_zakupu < 0:
-        raise ValueError("Cena zakupu musi być liczbą nieujemną.")
-    if isinstance(marza_proc, bool) or not isinstance(marza_proc, (int, float)) or marza_proc < 0:
-        raise ValueError("Marża (%) musi być liczbą nieujemną.")
-    if isinstance(vat_proc, bool) or not isinstance(vat_proc, (int, float)) or vat_proc < 0:
-        raise ValueError("Stawka VAT (%) musi być liczbą nieujemną.")
+    for nazwa_pola, wartosc in [
+        ("Cena zakupu", cena_zakupu),
+        ("Marża (%)", marza_proc),
+        ("Stawka VAT (%)", vat_proc),
+    ]:
+        if isinstance(wartosc, bool) or not isinstance(wartosc, (int, float)) or wartosc < 0:
+            raise ValueError(f"{nazwa_pola} musi być liczbą nieujemną.")
     return float(cena_zakupu), float(marza_proc), float(vat_proc)
 
 
-def _przelicz_ceny(df: pd.DataFrame) -> pd.DataFrame:
-    """Przelicza kolumny cena_netto oraz cena_brutto na podstawie ceny zakupu, marży i VAT."""
+def _przelicz_finanse(df: pd.DataFrame) -> pd.DataFrame:
+    """Przelicza ceny jednostkowe oraz łączną wartość zapasu dla każdego wiersza."""
     wynik = df.copy()
     wynik["cena_netto"] = (
         wynik["cena_zakupu"] * (1.0 + wynik["marza_proc"] / 100.0)
@@ -52,27 +55,32 @@ def _przelicz_ceny(df: pd.DataFrame) -> pd.DataFrame:
     wynik["cena_brutto"] = (
         wynik["cena_netto"] * (1.0 + wynik["vat_proc"] / 100.0)
     ).round(2)
+    wynik["wartosc_zakupu"] = (wynik["liczba"] * wynik["cena_zakupu"]).round(2)
+    wynik["wartosc_brutto"] = (wynik["liczba"] * wynik["cena_brutto"]).round(2)
     return wynik
 
 
 def posortuj_po_sprzedazy(df: pd.DataFrame) -> pd.DataFrame:
-    """Zwraca tabelę posortowaną od największej sprzedaży/wydań na górze do najmniejszej na dole."""
+    """Sortuje towary malejąco po liczbie wydań (najlepiej rotujące na górze)."""
     if df.empty:
         return df.copy()
-    return df.sort_values(by=["wydane", "nazwa"], ascending=[False, True]).reset_index(drop=True)
+    return df.sort_values(
+        by=["wydane", "liczba", "nazwa"],
+        ascending=[False, True, True],
+    ).reset_index(drop=True)
 
 
 def generuj_towary(seed: int = 42, domyslny_vat: float = 5.0) -> pd.DataFrame:
-    """Generuje powtarzalną tabelę towarów spożywczych wraz z cenami i historią wydań."""
-    _, _, vat = _sprawdz_ceny_i_marze(0.0, 0.0, domyslny_vat)
+    """Generuje powtarzalną tabelę towarów spożywczych wraz z cenami i rotacją."""
+    _, _, vat = _sprawdz_parametry_cenowe(0.0, 0.0, domyslny_vat)
     rng = random.Random(seed)
     wiersze = []
 
     for nazwa in DOMYSLNE_TOWARY:
-        liczba = int(rng.randint(4, 25))
-        wydane = int(rng.randint(0, 30))
+        liczba = int(rng.randint(2, 24))
+        wydane = int(rng.randint(0, 35))
         cena_zakupu = round(rng.uniform(2.5, 28.0), 2)
-        marza_proc = round(rng.uniform(10.0, 45.0), 1)
+        marza_proc = round(rng.uniform(12.0, 40.0), 1)
         wiersze.append(
             {
                 "nazwa": nazwa,
@@ -83,6 +91,8 @@ def generuj_towary(seed: int = 42, domyslny_vat: float = 5.0) -> pd.DataFrame:
                 "vat_proc": vat,
                 "cena_netto": 0.0,
                 "cena_brutto": 0.0,
+                "wartosc_zakupu": 0.0,
+                "wartosc_brutto": 0.0,
             }
         )
 
@@ -90,10 +100,18 @@ def generuj_towary(seed: int = 42, domyslny_vat: float = 5.0) -> pd.DataFrame:
     df["nazwa"] = df["nazwa"].astype(str)
     df["liczba"] = df["liczba"].astype(int)
     df["wydane"] = df["wydane"].astype(int)
-    for kol in ["cena_zakupu", "marza_proc", "vat_proc", "cena_netto", "cena_brutto"]:
+    for kol in [
+        "cena_zakupu",
+        "marza_proc",
+        "vat_proc",
+        "cena_netto",
+        "cena_brutto",
+        "wartosc_zakupu",
+        "wartosc_brutto",
+    ]:
         df[kol] = df[kol].astype(float)
 
-    df = _przelicz_ceny(df)
+    df = _przelicz_finanse(df)
     return posortuj_po_sprzedazy(df)
 
 
@@ -105,7 +123,7 @@ def przyjecie(
     marza_proc: float | None = None,
     vat_proc: float | None = None,
 ) -> pd.DataFrame:
-    """Rejestruje przyjęcie n sztuk towaru, aktualizuje ceny/marżę i zwraca nowy DataFrame."""
+    """Rejestruje przyjęcie n sztuk towaru, aktualizuje parametry cenowe i zwraca nowy DataFrame."""
     ilosc = _sprawdz_ilosc(n)
     nazwa_czyszczona = nazwa.strip()
     if not nazwa_czyszczona:
@@ -131,7 +149,7 @@ def przyjecie(
             if vat_proc is None
             else vat_proc
         )
-        nowa_zakupu, nowa_marza, nowy_vat = _sprawdz_ceny_i_marze(
+        nowa_zakupu, nowa_marza, nowy_vat = _sprawdz_parametry_cenowe(
             nowa_zakupu, nowa_marza, nowy_vat
         )
 
@@ -143,7 +161,7 @@ def przyjecie(
         zakupu_val = 10.0 if cena_zakupu is None else cena_zakupu
         marza_val = 20.0 if marza_proc is None else marza_proc
         vat_val = 5.0 if vat_proc is None else vat_proc
-        zakupu_val, marza_val, vat_val = _sprawdz_ceny_i_marze(
+        zakupu_val, marza_val, vat_val = _sprawdz_parametry_cenowe(
             zakupu_val, marza_val, vat_val
         )
 
@@ -158,13 +176,15 @@ def przyjecie(
                     "vat_proc": round(vat_val, 2),
                     "cena_netto": 0.0,
                     "cena_brutto": 0.0,
+                    "wartosc_zakupu": 0.0,
+                    "wartosc_brutto": 0.0,
                 }
             ],
             columns=KOLUMNY,
         )
         wynik = pd.concat([wynik, nowy_wiersz], ignore_index=True)
 
-    wynik = _przelicz_ceny(wynik)
+    wynik = _przelicz_finanse(wynik)
     return posortuj_po_sprzedazy(wynik)
 
 
@@ -173,30 +193,4 @@ def wydanie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
     ilosc = _sprawdz_ilosc(n)
     nazwa_czyszczona = nazwa.strip()
     if not nazwa_czyszczona:
-        raise ValueError("Nazwa towaru nie może być pusta.")
-
-    wynik = df.copy()
-    maska = wynik["nazwa"] == nazwa_czyszczona
-
-    if not maska.any():
-        raise ValueError(f"Towar '{nazwa_czyszczona}' nie istnieje w magazynie.")
-
-    obecny_stan = int(wynik.loc[maska, "liczba"].iloc[0])
-    if ilosc > obecny_stan:
-        raise ValueError(
-            f"Za mało towaru '{nazwa_czyszczona}': dostępnych jest {obecny_stan} szt., "
-            f"próba wydania {ilosc} szt."
-        )
-
-    obecne_wydane = int(wynik.loc[maska, "wydane"].iloc[0])
-    wynik.loc[maska, "liczba"] = obecny_stan - ilosc
-    wynik.loc[maska, "wydane"] = obecne_wydane + ilosc
-    return posortuj_po_sprzedazy(wynik)
-
-
-def towary_do_uzupelnienia(df: pd.DataFrame, prog: int = 5) -> pd.DataFrame:
-    """Zwraca kopię tabeli z towarami, których stan jest mniejszy lub równy progowi."""
-    if isinstance(prog, bool) or not isinstance(prog, int) or prog < 0:
-        raise ValueError("Próg musi być liczbą całkowitą większą lub równą 0.")
-    maska = df["liczba"] <= prog
-    return posortuj_po_sprzedazy(df.loc[maska].copy())
+        raise ValueError("
