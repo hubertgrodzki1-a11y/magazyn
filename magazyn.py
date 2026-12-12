@@ -193,4 +193,23 @@ def wydanie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
     ilosc = _sprawdz_ilosc(n)
     nazwa_czyszczona = nazwa.strip()
     if not nazwa_czyszczona:
-        raise ValueError("
+        raise ValueError("Nazwa towaru nie może być pusta.")
+
+    wynik = df.copy()
+    maska = wynik["nazwa"] == nazwa_czyszczona
+
+    if not maska.any():
+        raise ValueError(f"Towar '{nazwa_czyszczona}' nie istnieje w magazynie.")
+
+    obecny_stan = int(wynik.loc[maska, "liczba"].iloc[0])
+    if ilosc > obecny_stan:
+        raise ValueError(
+            f"Za mało towaru '{nazwa_czyszczona}': dostępnych jest {obecny_stan} szt., "
+            f"próba wydania {ilosc} szt."
+        )
+
+    obecne_wydane = int(wynik.loc[maska, "wydane"].iloc[0])
+    wynik.loc[maska, "liczba"] = obecny_stan - ilosc
+    wynik.loc[maska, "wydane"] = obecne_wydane + ilosc
+
+    wynik
