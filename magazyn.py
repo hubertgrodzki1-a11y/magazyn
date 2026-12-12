@@ -212,4 +212,53 @@ def wydanie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
     wynik.loc[maska, "liczba"] = obecny_stan - ilosc
     wynik.loc[maska, "wydane"] = obecne_wydane + ilosc
 
-    wynik
+    wynik = _przelicz_finanse(wynik)
+    return posortuj_po_sprzedazy(wynik)
+
+
+def podsumowanie_magazynu(df: pd.DataFrame) -> dict[str, float | int]:
+    """Zwraca kluczowe wskaźniki magazynowe i finansowe dla bieżącego stanu."""
+    if df.empty:
+        return {
+            "suma_sztuk": 0,
+            "suma_wydane": 0,
+            "wartosc_zakupu": 0.0,
+            "wartosc_brutto": 0.0,
+            "szacowany_zysk_netto": 0.0,
+        }
+
+    suma_sztuk = int(df["liczba"].sum())
+    suma_wydane = int(df["wydane"].sum())
+    wartosc_zakupu = round(float(df["wartosc_zakupu"].sum()), 2)
+    wartosc_brutto = round(float(df["wartosc_brutto"].sum()), 2)
+    wartosc_netto = float((df["liczba"] * df["cena_netto"]).sum())
+    szacowany_zysk_netto = round(wartosc_netto - wartosc_zakupu, 2)
+
+    return {
+        "suma_sztuk": suma_sztuk,
+        "suma_wydane": suma_wydane,
+        "wartosc_zakupu": wartosc_zakupu,
+        "wartosc_brutto": wartosc_brutto,
+        "szacowany_zysk_netto": szacowany_zysk_netto,
+    }
+
+
+def towary_do_uzupelnienia(
+    df: pd.DataFrame, prog: int = 5, stan_docelowy: int = 15
+) -> pd.DataFrame:
+    """Zwraca towary o stanie <= prog wraz z wyliczoną ilością do zamówienia do stanu docelowego."""
+    if isinstance(prog, bool) or not isinstance(prog, int) or prog < 0:
+        raise ValueError("Próg musi być liczbą całkowitą większą lub równą 0.")
+    if isinstance(stan_docelowy, bool) or not isinstance(stan_docelowy, int) or stan_docelowy < 1:
+        raise ValueError("Stan docelowy musi być liczbą całkowitą większą lub równą 1.")
+
+    maska = df["liczba"] <= prog
+    niskie = posortuj_po_sprzedazy(df.loc[maska].copy())
+    if niskie.empty:
+        niskie["do_zamowienia"] = pd.Series(dtype=int)
+        niskie["koszt_zamowienia"] = pd.Series(dtype=float)
+        return niskie
+
+    niskie["do_zamowienia"] = (stan_docelowy - niskie["liczba"]).clip(lower=1).astype(int)
+    niskie["koszt_zamowienia"] = (niskie["do_zamowienia"] * niskie["cena_zakupu"]).round(2)
+    return niskie
